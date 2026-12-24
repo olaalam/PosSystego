@@ -88,7 +88,7 @@ export default function ProductDetailModalWrapper({ children, product, updateOrd
       enhancedProduct.selectedVariant.quantity !== undefined &&
       enhancedProduct.selectedVariant.quantity <= 0
     ) {
-      toast.error("هذا الفاريشن غير متوفر بالمخزن حالياً");
+      toast.error("هذا النوع غير متوفر بالمخزن حالياً");
       setOrderLoading(false);
       return;
     }
