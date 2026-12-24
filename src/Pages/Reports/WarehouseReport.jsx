@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Package, Search } from "lucide-react";
 import { useGet } from "@/Hooks/useGet";
@@ -20,6 +20,23 @@ const getWarehouse = (response) =>
   (response?.data && !Array.isArray(response.data) ? response.data : {}) ||
   {};
 
+const PRODUCTS_URL = "api/admin/pos/warehouse/products";
+// Used while searching, so the search covers every product and not just one page
+const SEARCH_LIMIT = 1000;
+// Endpoint that lists the branches (warehouses) for the filter
+const WAREHOUSES_URL = "api/admin/warehouse";
+
+const getWarehouses = (response) => {
+  const list =
+    response?.data?.warehouses ??
+    response?.data?.data?.warehouses ??
+    response?.warehouses ??
+    response?.data?.branches ??
+    (Array.isArray(response?.data) ? response.data : []);
+
+  return Array.isArray(list) ? list : [];
+};
+
 const getProducts = (response) => {
   const products =
     response?.data?.products ??
@@ -33,12 +50,31 @@ const getProducts = (response) => {
 const WarehouseReport = () => {
   const { t, i18n } = useTranslation();
   const isArabic = i18n.language === "ar";
-  const { data, isLoading: loading, error } =
-    useGet("api/admin/pos/warehouse/products");
-
+  const [warehouseId, setWarehouseId] = useState("");
   const [search, setSearch] = useState("");
   const [pageSize, setPageSize] = useState(10);
   const [page, setPage] = useState(1);
+
+  const isSearching = search.trim() !== "";
+  const query = new URLSearchParams({
+    page: String(isSearching ? 1 : page),
+    limit: String(isSearching ? SEARCH_LIMIT : pageSize),
+  });
+  if (warehouseId) query.set("warehouse_id", warehouseId);
+
+  const {
+    data: response,
+    isLoading: loading,
+    error,
+  } = useGet(`${PRODUCTS_URL}?${query}`);
+
+  // Keep the last result on screen while the next page loads
+  const lastResponse = useRef();
+  if (response) lastResponse.current = response;
+  const data = response ?? (loading ? lastResponse.current : undefined);
+
+  const { data: warehousesData } = useGet(WAREHOUSES_URL);
+  const warehouses = getWarehouses(warehousesData);
 
   const warehouse = getWarehouse(data);
   const products = getProducts(data);
@@ -101,8 +137,10 @@ const WarehouseReport = () => {
     [isArabic, products],
   );
 
+  // Totals for the whole warehouse come from the API, not from the current page
   const summary = useMemo(
     () =>
+      data?.data?.summary ??
       enrichedProducts.reduce(
         (totals, product) => ({
           totalQuantity: totals.totalQuantity + (Number(product.quantity) || 0),
@@ -110,7 +148,7 @@ const WarehouseReport = () => {
         }),
         { totalQuantity: 0, totalAmount: 0 },
       ),
-    [enrichedProducts],
+    [data, enrichedProducts],
   );
 
   const filteredProducts = useMemo(() => {
@@ -124,11 +162,16 @@ const WarehouseReport = () => {
     );
   }, [enrichedProducts, search]);
 
-  const pageCount = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
-  const visibleProducts = filteredProducts.slice(
-    (page - 1) * pageSize,
-    page * pageSize,
-  );
+  const pagination = data?.data?.pagination;
+  const totalItems = isSearching
+    ? filteredProducts.length
+    : (pagination?.total ?? filteredProducts.length);
+  const pageCount = Math.max(1, Math.ceil(totalItems / pageSize));
+  // The server already paginates; only search results are sliced here
+  const visibleProducts = isSearching
+    ? filteredProducts.slice((page - 1) * pageSize, page * pageSize)
+    : filteredProducts;
+
   if (loading && !data) return <Loading />;
 
   return (
@@ -143,13 +186,35 @@ const WarehouseReport = () => {
       )}
 
       <section className="mb-6 rounded-2xl border border-gray-100 bg-white p-5 shadow-sm sm:p-6">
-        <div className="mb-5">
+        <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <h1 className="text-2xl font-black text-gray-900">
             {t("Warehouse")}:{" "}
             {isArabic
               ? warehouse.ar_name || warehouse.name
               : warehouse.name || warehouse.ar_name}
           </h1>
+
+          <label className="flex items-center gap-2 text-sm text-gray-500">
+            {t("Branch")}
+            <select
+              value={warehouseId}
+              onChange={(event) => {
+                setWarehouseId(event.target.value);
+                setSearch("");
+                setPage(1);
+              }}
+              className="min-w-[200px] rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-900"
+            >
+              <option value="">{t("DefaultWarehouse")}</option>
+              {warehouses.map((item) => (
+                <option key={item._id || item.id} value={item._id || item.id}>
+                  {isArabic
+                    ? item.ar_name || item.name
+                    : item.name || item.ar_name}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
 
         <div className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-3">
@@ -213,7 +278,12 @@ const WarehouseReport = () => {
           </select>
         </div>
 
-        <div className="overflow-x-auto rounded-xl border border-gray-100">
+        <div
+          aria-busy={loading}
+          className={`overflow-x-auto rounded-xl border border-gray-100 transition-opacity ${
+            loading ? "opacity-60" : ""
+          }`}
+        >
           <table className="w-full min-w-[760px] text-left text-sm">
             <thead className="bg-gray-50 text-[11px] uppercase tracking-wide text-gray-500">
               <tr>
@@ -301,25 +371,27 @@ const WarehouseReport = () => {
 
         <div className="flex items-center justify-between gap-3 px-1 pt-3 text-sm text-gray-500">
           <span>
-            {filteredProducts.length
-              ? `${(page - 1) * pageSize + 1}-${Math.min(
-                  page * pageSize,
-                  filteredProducts.length,
-                )} / ${filteredProducts.length}`
+            {visibleProducts.length
+              ? `${(page - 1) * pageSize + 1}-${
+                  (page - 1) * pageSize + visibleProducts.length
+                } / ${totalItems}`
               : "0"}
           </span>
-          <div className="flex gap-2">
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              disabled={page <= 1}
+              disabled={loading || page <= 1}
               onClick={() => setPage((currentPage) => currentPage - 1)}
               className="rounded-lg border border-gray-200 px-3 py-1.5 disabled:cursor-not-allowed disabled:opacity-40"
             >
               {t("Previous")}
             </button>
+            <span className="tabular-nums">
+              {page} / {pageCount}
+            </span>
             <button
               type="button"
-              disabled={page >= pageCount}
+              disabled={loading || page >= pageCount}
               onClick={() => setPage((currentPage) => currentPage + 1)}
               className="rounded-lg border border-gray-200 px-3 py-1.5 disabled:cursor-not-allowed disabled:opacity-40"
             >
