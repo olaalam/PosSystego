@@ -305,7 +305,7 @@ function CheckoutDiscountPanel({
     (orderType === "dine_in" && selectedPaymentCount === 0);
 
   const handleCheckoutMain = () => {
-    onCheckout({ print: false, whatsapp: false });
+    onCheckout({ print: true, whatsapp: false });
     setShowCheckoutDropdown(false);
   };
 

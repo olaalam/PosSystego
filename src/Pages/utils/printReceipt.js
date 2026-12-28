@@ -1,4 +1,6 @@
 import { toast } from "react-toastify";
+import qz from "qz-tray";
+import { setupQzSecurity } from "./qzSecurity";
 
 // ===================================================================
 // 0. أداة اختبار عرض الطباعة (مسطرة قياس)
@@ -123,11 +125,68 @@ const printHTMLViaIframe = (htmlContent, { onDone } = {}) => {
   }
 };
 
+// ═══════════════════════════════════════════════════════════
+// ✅ الطباعة عن طريق QZ Tray (من غير نافذة طباعة)
+// ═══════════════════════════════════════════════════════════
+let connectPromise = null;
+
+export const connectQz = () => {
+  setupQzSecurity();
+  if (qz.websocket.isActive()) return Promise.resolve();
+
+  if (!connectPromise) {
+    connectPromise = qz.websocket.connect().finally(() => {
+      connectPromise = null;
+    });
+  }
+  return connectPromise;
+};
+
+const printHTMLViaQz = async (htmlContent, printerName) => {
+  console.log("[QZ] 2) connecting to QZ Tray...");
+  await connectQz();
+  console.log("[QZ] 3) connected, searching printer:", printerName);
+
+  // بيرمي error لو الطابعة مش موجودة
+  const printer = await qz.printers.find(printerName);
+
+  const config = qz.configs.create(printer, {
+    units: "mm",
+    margins: 0,
+    colorType: "blackwhite",
+  });
+
+  console.log("[QZ] 4) sending to printer:", printer);
+  await qz.print(config, [
+    {
+      type: "pixel",
+      format: "html",
+      flavor: "plain",
+      data: htmlContent,
+      options: { pageWidth: 72 }, // عرض الطباعة الفعلي لورق 80mm
+    },
+  ]);
+};
+
+// QZ Tray الأول، ولو فشل يرجع لنافذة الطباعة العادية
+const printHTML = async (htmlContent, printerName) => {
+  try {
+    await printHTMLViaQz(
+      htmlContent,
+      printerName || PRINTER_CONFIG.cashier.printerName,
+    );
+  } catch (err) {
+    console.error("QZ Tray print failed:", err);
+    toast.warn("⚠️ QZ Tray غير متاح، هتتم الطباعة من المتصفح");
+    printHTMLViaIframe(htmlContent);
+  }
+};
+
 export const printTestRuler = async () => {
   try {
     const widthPx = 576;
     const rulerHtml = generateRulerHTML(widthPx);
-    printHTMLViaIframe(rulerHtml);
+    await printHTML(rulerHtml);
   } catch (err) {
     console.error("Test ruler print failed:", err);
     toast.error("❌ فشل طباعة مسطرة الاختبار");
@@ -816,17 +875,24 @@ export const printReceiptSilently = async (
   apiResponse,
   callback,
 ) => {
+  console.log("[QZ] 1) printReceiptSilently called");
   try {
+    // نقفل الأوردر فورًا عشان الكاشير ما يضغطش "ادفع" مرتين وقت الطباعة
+    callback?.();
+
     const cashierHtml = getReceiptHTML(receiptData, {
       design: "full",
       type: "cashier",
     });
 
-    printHTMLViaIframe(cashierHtml, { onDone: callback });
+    // اسم الطابعة من الباك لو موجود
+    const settings =
+      apiResponse?.data?.printer_settings || apiResponse?.printer_settings;
+
+    await printHTML(cashierHtml, settings?.Printer_name);
   } catch (err) {
     console.error("Print error:", err);
     toast.error("❌ فشل الطباعة");
-    callback?.();
   }
 };
 

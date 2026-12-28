@@ -26,6 +26,8 @@ import { useOfferManagement } from "./Hooks/useOfferManagement";
 import { useDealManagement } from "./Hooks/useDealManagement";
 import { OTHER_CHARGE } from "./constants";
 import { useServiceFee } from "./Hooks/useServiceFee";
+// عدّل المسار لو ملف printReceipt في مكان تاني
+import { connectQz } from "../utils/printReceipt";
 export default function Card({
   orderItems,
   updateOrderItems,
@@ -96,6 +98,11 @@ export default function Card({
     orderItems.length > 0 &&
     calculations.doneItems.length === orderItems.length;
   const printRef = useRef();
+  // الاتصال بـ QZ Tray أول ما شاشة الـ POS تفتح
+  useEffect(() => {
+    connectQz().catch((err) => console.warn("[QZ] not connected:", err));
+  }, []);
+
   // Add temp_id to items if missing
   useEffect(() => {
     const needsUpdate = orderItems.some((item) => !item.temp_id);
