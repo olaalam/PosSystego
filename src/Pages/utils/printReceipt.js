@@ -142,13 +142,14 @@ export const connectQz = () => {
   return connectPromise;
 };
 
-const printHTMLViaQz = async (htmlContent, printerName) => {
+const printHTMLViaQz = async (htmlContent) => {
   console.log("[QZ] 2) connecting to QZ Tray...");
   await connectQz();
-  console.log("[QZ] 3) connected, searching printer:", printerName);
+  console.log("[QZ] 3) connected, getting default printer...");
 
-  // بيرمي error لو الطابعة مش موجودة
-  const printer = await qz.printers.find(printerName);
+  // الطابعة الافتراضية في الويندوز
+  const printer = await qz.printers.getDefault();
+  if (!printer) throw new Error("No default printer set in Windows");
 
   const config = qz.configs.create(printer, {
     units: "mm",
@@ -169,12 +170,9 @@ const printHTMLViaQz = async (htmlContent, printerName) => {
 };
 
 // QZ Tray الأول، ولو فشل يرجع لنافذة الطباعة العادية
-const printHTML = async (htmlContent, printerName) => {
+const printHTML = async (htmlContent) => {
   try {
-    await printHTMLViaQz(
-      htmlContent,
-      printerName || PRINTER_CONFIG.cashier.printerName,
-    );
+    await printHTMLViaQz(htmlContent);
   } catch (err) {
     console.error("QZ Tray print failed:", err);
     toast.warn("⚠️ QZ Tray غير متاح، هتتم الطباعة من المتصفح");
@@ -885,11 +883,7 @@ export const printReceiptSilently = async (
       type: "cashier",
     });
 
-    // اسم الطابعة من الباك لو موجود
-    const settings =
-      apiResponse?.data?.printer_settings || apiResponse?.printer_settings;
-
-    await printHTML(cashierHtml, settings?.Printer_name);
+    await printHTML(cashierHtml);
   } catch (err) {
     console.error("Print error:", err);
     toast.error("❌ فشل الطباعة");
